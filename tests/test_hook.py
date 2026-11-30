@@ -24,6 +24,7 @@ HEAVY = [
     "npx vitest run",
     "cd a\nnpx jest b",
     "(cd a; npm test) 2>&1 | tail -5",
+    "python3 - <<'EOF'\nprint(1)\nEOF\nnpx jest src",
 ]
 
 LIGHT = [
@@ -42,6 +43,8 @@ LIGHT = [
     "sed -i '' 's/(test|build|jest)/x/' f",
     "grep -n 'bin/(jest' f",
     "echo '{\"command\":\"npx stryker run\"}' | jq .",
+    "git commit -F - <<'EOF'\nfix: make npm test faster\n\nnpx jest no longer flaky\nEOF",
+    "cat > notes.md <<EOF\nrun tsc then jest\nEOF",
 ]
 
 

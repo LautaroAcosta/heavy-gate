@@ -26,6 +26,7 @@ SCRIPT_RE = re.compile(r"^(test|build|lint|typecheck|type-check|tsc|check|e2e|ci
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SPLIT_RE = re.compile(r"&&|\|\||;|\||\n|\(|\)|`|\$\(")
 SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", ";;", "|&"}
+HEREDOC_RE = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 
 
 def segments(command):
@@ -34,7 +35,17 @@ def segments(command):
     `grep 'a|jest' x` is one command (grep), not two.
     """
     out = []
+    heredoc_end = None
     for line in command.splitlines():
+        # Skip heredoc bodies: their text is data (commit messages, scripts), not commands.
+        if heredoc_end is not None:
+            if line.strip() == heredoc_end:
+                heredoc_end = None
+            continue
+        m = HEREDOC_RE.search(line)
+        if m:
+            heredoc_end = m.group(2)
+            line = line[:m.start()]
         try:
             lex = shlex.shlex(line, posix=True, punctuation_chars=";&|()")
             lex.whitespace_split = True
