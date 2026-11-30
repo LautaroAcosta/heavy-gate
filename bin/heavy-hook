@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Claude Code PreToolUse hook (Bash): route heavy commands through `heavy`.
+
+Reads the hook JSON on stdin. If the command runs jest/vitest/tsc/lerna/nx/
+eslint/stryker or an npm/yarn/pnpm test/build/lint script, it returns
+`updatedInput` with the command wrapped as `heavy /bin/sh -c '<original>'`.
+Otherwise it prints nothing and the command runs unchanged.
+It never blocks: on any error the command goes through untouched.
+
+Opt out: HEAVY_DISABLE=1 in Claude's environment, or put HEAVY_BYPASS=1 in the
+command itself.
+"""
+import json
+import os
+import re
+import shlex
+import sys
+
+HEAVY = os.environ.get("HEAVY_BIN") or os.path.expanduser("~/.local/bin/heavy")
+SHELL = "/bin/zsh" if os.path.exists("/bin/zsh") else "/bin/sh"
+
+# Binaries that are always heavy.
+HEAVY_BINS = {"jest", "vitest", "tsc", "eslint", "mocha", "stryker"}
+# npm script names that usually mean tests or builds.
+SCRIPT_RE = re.compile(r"^(test|build|lint|typecheck|type-check|tsc|check|e2e|ci|mutation|stryker)([:\-].*)?$")
+ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+SPLIT_RE = re.compile(r"&&|\|\||;|\||\n|\(|\)|`|\$\(")
+SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", ";;", "|&"}
+
+
+def segments(command):
+    """Split a shell command into simple commands, respecting quotes.
+
+    `grep 'a|jest' x` is one command (grep), not two.
+    """
+    out = []
+    for line in command.splitlines():
+        try:
+            lex = shlex.shlex(line, posix=True, punctuation_chars=";&|()")
+            lex.whitespace_split = True
+            lex.commenters = "#"
+            cur = []
+            for tok in lex:
+                if tok in SEPARATORS:
+                    if cur:
+                        out.append(" ".join(shlex.quote(t) for t in cur))
+                    cur = []
+                else:
+                    cur.append(tok)
+            if cur:
+                out.append(" ".join(shlex.quote(t) for t in cur))
+        except ValueError:  # unbalanced quotes: fall back to a naive split
+            out.extend(s for s in SPLIT_RE.split(line) if s.strip())
+    return out
+
+
+def words_of(segment):
+    try:
+        return shlex.split(segment, comments=True)
+    except ValueError:
+        return segment.split()
+
+
+def is_heavy_segment(segment):
+    w = words_of(segment)
+    while w and (ENV_ASSIGN.match(w[0]) or w[0] in ("env", "time", "exec", "nice", "command", "nohup")):
+        w = w[1:]
+    if not w:
+        return False
+    prog = os.path.basename(w[0])
+    rest = w[1:]
+    if prog in ("npx", "bunx", "pnpx"):
+        rest = [a for a in rest if not a.startswith("-")]
+        return bool(rest) and is_heavy_segment(" ".join(shlex.quote(a) for a in rest))
+    if prog == "node":
+        script = next((a for a in rest if not a.startswith("-")), "")
+        return bool(re.search(r"(^|/)(jest|vitest|tsc|lerna|nx|eslint)(\.js)?$|jest-cli|/bin/jest", script))
+    if prog in HEAVY_BINS:
+        return True
+    if prog == "lerna":
+        return bool(rest) and rest[0] in ("run", "exec")
+    if prog == "nx":
+        return bool(rest) and rest[0] not in ("graph", "show", "report", "list", "reset", "daemon", "--version", "--help")
+    if prog == "nest":
+        return bool(rest) and rest[0] in ("build", "start")
+    if prog in ("npm", "pnpm", "yarn", "bun"):
+        if not rest:
+            return False
+        if rest[0] == "exec":
+            tail = [a for a in rest[1:] if not a.startswith("-")]
+            return bool(tail) and is_heavy_segment(" ".join(shlex.quote(a) for a in tail))
+        if rest[0] in ("test", "t", "tst"):
+            return True
+        if rest[0] in ("run", "run-script"):
+            name = next((a for a in rest[1:] if not a.startswith("-")), "")
+            return bool(SCRIPT_RE.match(name))
+        if prog in ("yarn", "pnpm", "bun") and SCRIPT_RE.match(rest[0]):
+            return True
+    return False
+
+
+def is_heavy(command):
+    return any(is_heavy_segment(seg) for seg in segments(command))
+
+
+def main():
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    if data.get("tool_name") != "Bash" or os.environ.get("HEAVY_DISABLE"):
+        return 0
+    tool_input = data.get("tool_input") or {}
+    cmd = tool_input.get("command") or ""
+    stripped = cmd.lstrip()
+    if not cmd or stripped.startswith(("heavy ", HEAVY + " ")) or "HEAVY_BYPASS=1" in cmd:
+        return 0
+    if not is_heavy(cmd):
+        return 0
+    new_input = dict(tool_input)
+    new_input["command"] = f"{shlex.quote(HEAVY)} {SHELL} -c {shlex.quote(cmd)}"
+    print(json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "updatedInput": new_input,
+            "additionalContext": "This heavy command runs through the machine-wide `heavy` queue. "
+                                 "If it takes a while to start, it is waiting for a free slot or "
+                                 "free memory; do not cancel or retry it. `heavy status` shows the queue.",
+        }
+    }))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception:
+        sys.exit(0)

@@ -1,0 +1,9 @@
+{
+  "slots": 3,
+  "min_free": 25,
+  "poll_s": 1,
+  "kill_below": 10,
+  "warn_below": 18,
+  "guard_poll_s": 2,
+  "guard_dry_run": false
+}

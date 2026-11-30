@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""heavy-guard - memory watchdog that kills a test/build process before the OS dies.
+
+Every `guard_poll_s` seconds it reads the % of available memory. Below
+`kill_below` it kills the heavy dev process (jest worker, tsc, vitest, eslint,
+stryker, nx executor) with the largest resident memory: SIGTERM, then SIGKILL
+after 5 s. It sends a desktop notification and logs to ~/.heavy/guard.jsonl.
+Once a minute it records a memory sample in ~/.heavy/mem.jsonl.
+
+It never touches non-dev processes (browsers, Docker, apps, editors, agents).
+
+Config (~/.heavy/config.json, re-read every loop):
+  {"kill_below": 10, "warn_below": 18, "guard_poll_s": 2, "guard_dry_run": false}
+
+  heavy-guard --once    print current level and the top kill candidates
+"""
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+STATE = os.environ.get("HEAVY_HOME") or os.path.expanduser("~/.heavy")
+DEFAULTS = {"kill_below": 10, "warn_below": 18, "guard_poll_s": 2, "guard_dry_run": False}
+
+# Processes the guard may kill (matched on the full command line).
+KILLABLE = re.compile(
+    r"jest-worker/build/(processChild|workers/processChild)\.js"
+    r"|/node_modules/\.bin/(jest|vitest|tsc|eslint|stryker)\b"
+    r"|/node_modules/(jest|jest-cli|vitest|typescript|eslint)/"
+    r"|/node_modules/nx/dist/bin/run-executor\.js"
+    r"|\b(jest|vitest|tsc)\s"
+)
+NEVER = re.compile(r"\.app/Contents|Docker|/claude\b|codex|mcp-server|WindowServer|heavy-guard")
+
+
+def cfg():
+    c = dict(DEFAULTS)
+    try:
+        with open(os.path.join(STATE, "config.json")) as f:
+            c.update(json.load(f))
+    except (OSError, ValueError):
+        pass
+    return c
+
+
+def run(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return ""
+
+
+def mem_level():
+    if sys.platform == "darwin":
+        try:
+            return int(run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_level"]).strip())
+        except ValueError:
+            return 100
+    try:
+        info = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, v = line.split(":", 1)
+                info[k] = int(v.split()[0])
+        return int(100 * info["MemAvailable"] / info["MemTotal"])
+    except Exception:
+        return 100
+
+
+def swap_used_mb():
+    if sys.platform == "darwin":
+        m = re.search(r"used = ([\d.]+)M", run(["/usr/sbin/sysctl", "-n", "vm.swapusage"]))
+        return float(m.group(1)) if m else 0.0
+    try:
+        info = {}
+        with open("/proc/meminfo") as f:
+            for line in f:
+                k, v = line.split(":", 1)
+                info[k] = int(v.split()[0])
+        return round((info["SwapTotal"] - info["SwapFree"]) / 1024, 1)
+    except Exception:
+        return 0.0
+
+
+def write(name, obj):
+    obj["ts"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+    with open(os.path.join(STATE, name), "a") as f:
+        f.write(json.dumps(obj) + "\n")
+
+
+def processes():
+    for line in run(["/bin/ps", "-Ao", "pid=,rss=,args="]).splitlines():
+        parts = line.strip().split(None, 2)
+        if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+            yield int(parts[0]), int(parts[1]) * 1024, parts[2]
+
+
+def candidates():
+    me = os.getpid()
+    return sorted(((rss, pid, args) for pid, rss, args in processes()
+                   if pid != me and KILLABLE.search(args) and not NEVER.search(args)),
+                  reverse=True)
+
+
+def node_total_mb():
+    return round(sum(rss for _, rss, a in processes() if re.search(r"(^|/)node\s", a + " ")) / 2**20)
+
+
+def notify(msg):
+    if sys.platform == "darwin":
+        run(["/usr/bin/osascript", "-e", f'display notification {json.dumps(msg)} with title "heavy-guard"'])
+    else:
+        run(["notify-send", "heavy-guard", msg])
+
+
+def main():
+    os.makedirs(STATE, exist_ok=True)
+    last_sample = last_warn = 0.0
+    while True:
+        c = cfg()
+        level = mem_level()
+        now = time.time()
+        if now - last_sample >= 60:
+            last_sample = now
+            write("mem.jsonl", {"level": level, "swap_mb": swap_used_mb(), "node_mb": node_total_mb()})
+        if level < c["warn_below"] and now - last_warn >= 300:
+            last_warn = now
+            write("guard.jsonl", {"event": "warn", "level": level, "swap_mb": swap_used_mb()})
+        if level < c["kill_below"]:
+            cands = candidates()
+            if cands:
+                rss, pid, args = cands[0]
+                info = {"event": "kill", "level": level, "pid": pid, "rss_mb": round(rss / 2**20),
+                        "args": args[:300], "swap_mb": swap_used_mb(), "dry_run": bool(c["guard_dry_run"])}
+                write("guard.jsonl", info)
+                if not c["guard_dry_run"]:
+                    try:
+                        os.kill(pid, signal.SIGTERM)
+                        for _ in range(10):
+                            time.sleep(0.5)
+                            os.kill(pid, 0)
+                        os.kill(pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    notify(f"Free memory {level}%: killed a {info['rss_mb']} MB dev process (pid {pid}).")
+                time.sleep(5)  # let the OS reclaim memory
+                continue
+            write("guard.jsonl", {"event": "low_no_candidate", "level": level})
+        time.sleep(c["guard_poll_s"])
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--once"]:
+        print(json.dumps({"level": mem_level(), "swap_mb": swap_used_mb(), "node_mb": node_total_mb(),
+                          "top_candidates": [{"rss_mb": round(r / 2**20), "pid": p, "cmd": a[:100]}
+                                             for r, p, a in candidates()[:5]]}, indent=1))
+        sys.exit(0)
+    main()
