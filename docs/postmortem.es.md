@@ -111,7 +111,26 @@ Al reiniciar, el orquestador relanzó a los agentes y en un minuto ya había dos
 4. **Reglas para los agentes.** Sólo los tests relacionados mientras iteran, `--maxWorkers=2`, y nunca `lerna run test` del repo entero.
 5. **Jobs más livianos.** `isolatedModules` o `@swc/jest`, `maxWorkers: 2`, `workerIdleMemoryLimit`. Es lo que de verdad baja cada job de ~14 GB a 1–2 GB.
 
-## 5. Los problemas que no salen en los tutoriales
+## 5. Resultados medidos (jobs más livianos)
+
+Cambio aplicado en el monorepo: `ts-jest` en modo transpilación (`tsconfig: { isolatedModules: true }`), `maxWorkers: 2` y `workerIdleMemoryLimit: '1GB'` en las 25 configs, y `lerna run test --concurrency 2`. Medición en tres servicios, de a uno, con caché limpia. El pico de memoria suma jest y todos sus workers, con muestras de `ps` cada 0.5 s.
+
+| Servicio | Tiempo antes | Tiempo después | Pico antes | Pico después |
+|---|---|---|---|---|
+| A (2572 tests) | 265 s | 30 s | 3.5 GB | 2.3 GB |
+| B (277 tests) | 13 s | 5 s | 5.5 GB | 1.2 GB |
+| C (275 tests, antes con 8 GB de heap) | 27 s | 8 s | 3.9 GB | 1.4 GB |
+
+- **Los resultados test por test son idénticos** en los 25 servicios.
+- **Velocidad:** entre 2.5× y 9× más rápido.
+- **Memoria:** entre 35% y 78% menos.
+- **Peor corrida:** ~2.3 GB, contra los ~27 GB del incidente.
+
+**Detalle a tener en cuenta.** En modo transpilación, `emitDecoratorMetadata` emite `design:type = Object` para tipos importados. Las columnas de TypeORM que usan un enum importado necesitan `type: 'varchar'` explícito. El esquema no cambia: Postgres lo normaliza igual.
+
+**El costo:** jest ya no chequea tipos. Hay que tener un `tsc --noEmit` en otro lado: en CI y en el hook de cierre del agente.
+
+## 6. Los problemas que no salen en los tutoriales
 
 - **TCC bloqueando a launchd.** El guardián se quedó colgado en `open()` de su propio script. Lo vimos con `sample <pid>`: `_io_open → __open`. Python intentaba leer un archivo en `~/Documents` y macOS esperaba un permiso de privacidad. Solución: instalar los scripts en `~/.local/share`.
 - **La cola no era justa.** La primera versión dejaba que cualquiera que encontrara un lugar libre lo tomara, y uno podía quedar esperando para siempre. Ahora todos se anotan al llegar y pasa el más antiguo.
@@ -119,7 +138,7 @@ Al reiniciar, el orquestador relanzó a los agentes y en un minuto ya había dos
 - **Falsos positivos del hook.** La primera versión cortaba el comando por `|` y marcaba como pesado un `sed 's/(test|build|jest)/…/'`. Ahora separa con `shlex` respetando comillas, y hay 30+ casos de test.
 - **Agentes con otra configuración.** El orquestador corre a los agentes con su propio `CLAUDE_CONFIG_DIR`, así que el hook tenía que estar también en esa configuración.
 
-## 6. Lecciones
+## 7. Lecciones
 
 1. **Un kernel panic por *watchdog* casi nunca es "el watchdog".** Leé el resto del `.panic`: la línea del compresor y `processByPid` te dicen quién fue.
 2. **Con agentes en paralelo, el cuello de botella no es la cantidad de agentes sino la simultaneidad de comandos pesados.** Encolá lo pesado, no a los agentes.
