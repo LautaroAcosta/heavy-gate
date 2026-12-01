@@ -25,6 +25,21 @@ HEAVY = [
     "cd a\nnpx jest b",
     "(cd a; npm test) 2>&1 | tail -5",
     "python3 - <<'EOF'\nprint(1)\nEOF\nnpx jest src",
+    # options before the subcommand; some take a value, and `-w` does in npm but not in pnpm
+    "pnpm --filter web test",
+    "pnpm -F web run build",
+    "pnpm --filter=web test",
+    "pnpm -C apps/web run lint",
+    "pnpm -r test",
+    "pnpm -w run build",
+    "pnpm --filter web exec vitest run",
+    "npm --prefix apps/web test",
+    "npm -w web run build",
+    "bun --cwd apps/web test",
+    "bun --filter web build",
+    # a local binary run through the package manager
+    "pnpm vitest run",
+    "bun vitest run",
 ]
 
 LIGHT = [
@@ -45,6 +60,13 @@ LIGHT = [
     "echo '{\"command\":\"npx stryker run\"}' | jq .",
     "git commit -F - <<'EOF'\nfix: make npm test faster\n\nnpx jest no longer flaky\nEOF",
     "cat > notes.md <<EOF\nrun tsc then jest\nEOF",
+    # package commands whose argument is a heavy name, and light scripts behind options
+    "pnpm add -D vitest",
+    "pnpm why jest",
+    "bun add -d vitest",
+    "pnpm --filter web dev",
+    "pnpm -C apps/web install",
+    "npm --prefix apps/web install",
 ]
 
 

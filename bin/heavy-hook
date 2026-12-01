@@ -23,6 +23,13 @@ SHELL = "/bin/zsh" if os.path.exists("/bin/zsh") else "/bin/sh"
 HEAVY_BINS = {"jest", "vitest", "tsc", "eslint", "mocha", "stryker"}
 # npm script names that usually mean tests or builds.
 SCRIPT_RE = re.compile(r"^(test|build|lint|typecheck|type-check|tsc|check|e2e|ci|mutation|stryker)([:\-].*)?$")
+# Package-manager options that take a value and may come before the subcommand
+# (`pnpm --filter web test`). Per manager: `-w` takes a value in npm, not in pnpm.
+PM_VALUE_OPTS = {
+    "npm": {"--prefix", "-C", "--workspace", "-w"},
+    "pnpm": {"--filter", "-F", "--dir", "-C"},
+    "bun": {"--filter", "--cwd"},
+}
 ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SPLIT_RE = re.compile(r"&&|\|\||;|\||\n|\(|\)|`|\$\(")
 SEPARATORS = {";", "&&", "||", "|", "&", "(", ")", ";;", "|&"}
@@ -72,6 +79,14 @@ def words_of(segment):
         return segment.split()
 
 
+def skip_options(args, value_opts):
+    """Drop leading options, and the value of those that take one: `--filter web test` -> `test`."""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in value_opts else 1
+    return args[i:]
+
+
 def is_heavy_segment(segment):
     w = words_of(segment)
     while w and (ENV_ASSIGN.match(w[0]) or w[0] in ("env", "time", "exec", "nice", "command", "nohup")):
@@ -95,6 +110,8 @@ def is_heavy_segment(segment):
     if prog == "nest":
         return bool(rest) and rest[0] in ("build", "start")
     if prog in ("npm", "pnpm", "yarn", "bun"):
+        if prog in PM_VALUE_OPTS:
+            rest = skip_options(rest, PM_VALUE_OPTS[prog])
         if not rest:
             return False
         if rest[0] == "exec":
@@ -107,6 +124,9 @@ def is_heavy_segment(segment):
             return bool(SCRIPT_RE.match(name))
         if prog in ("yarn", "pnpm", "bun") and SCRIPT_RE.match(rest[0]):
             return True
+        if prog in ("pnpm", "bun"):
+            # Not a subcommand or a script name we know: both run a local binary (`pnpm vitest run`).
+            return is_heavy_segment(" ".join(shlex.quote(a) for a in rest))
     return False
 
 
