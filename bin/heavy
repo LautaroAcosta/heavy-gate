@@ -17,6 +17,8 @@ How it works:
   - Inside a job (HEAVY_HELD=1) nested `heavy` calls pass straight through.
   - The command runs in its own process group and signals are forwarded to the
     whole group: cancelling a job also kills its jest/tsc workers.
+  - If heavy-guard kills a process of the job to free memory, heavy says so on
+    stderr and, if the command failed, exits 75 (EX_TEMPFAIL).
 
 Config: ~/.heavy/config.json (re-read on every attempt, no restart needed)
   {"slots": 3, "min_free": 25, "poll_s": 1}
@@ -34,6 +36,7 @@ STATE = os.environ.get("HEAVY_HOME") or os.path.expanduser("~/.heavy")
 SLOTS_DIR = os.path.join(STATE, "slots")
 WAIT_DIR = os.path.join(STATE, "waiting")
 LOG = os.path.join(STATE, "log.jsonl")
+GUARD_LOG = os.path.join(STATE, "guard.jsonl")
 DEFAULTS = {"slots": 3, "min_free": 25, "poll_s": 1}
 
 
@@ -78,6 +81,34 @@ def log(event, **kw):
             f.write(json.dumps(kw) + "\n")
     except OSError:
         pass
+
+
+def guard_log_size():
+    try:
+        return os.path.getsize(GUARD_LOG)
+    except OSError:
+        return 0
+
+
+def guard_kill(since, child_pid):
+    """First real kill logged by heavy-guard after offset `since` that hit this job."""
+    try:
+        with open(GUARD_LOG, "rb") as f:
+            if os.fstat(f.fileno()).st_size >= since:  # smaller: truncated or rotated, read it all
+                f.seek(since)
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                # The guard may also pick the wrapper itself, which is outside the job's group. That is only
+                # reported if the job ends before the guard's SIGKILL: SIGTERM is forwarded, SIGKILL ends us.
+                if (e.get("event") == "kill" and not e.get("dry_run")
+                        and (e.get("pgid") == child_pid or e.get("pid") == os.getpid())):
+                    return e
+    except OSError:
+        pass
+    return None
 
 
 def slot_busy(path):
@@ -218,6 +249,7 @@ def main():
     if waited >= 1:
         print(f"[heavy] starting after {int(waited)}s in queue (slot {idx})", file=sys.stderr, flush=True)
 
+    guard_offset = guard_log_size()
     child = subprocess.Popen(args, env=dict(os.environ, HEAVY_HELD="1"), start_new_session=True)
 
     def forward(sig, _frame):
@@ -242,7 +274,24 @@ def main():
     log("end", cmd=cmd_str, cwd=os.getcwd(), slot=idx, rc=rc, duration_s=round(time.time() - start, 1))
     os.ftruncate(fd, 0)
     os.close(fd)
-    return 128 - rc if rc < 0 else rc
+    code = 128 - rc if rc < 0 else rc
+    killed = guard_kill(guard_offset, child.pid)
+    if not killed:
+        return code
+    note = (f"[heavy] heavy-guard killed pid {killed['pid']} ({killed['rss_mb']} MB) in this job: "
+            f"free memory fell to {killed['level']}%.")
+    rule = "If it fails again with no heavy-guard line, that is a real failure: treat it as one."
+    if code != 0:
+        print(f"{note} Do not treat this as a test failure: the guard cut the run short. Retry it when "
+              "more memory is free, or on its own (see: heavy status), before changing any code or tests; "
+              f"fewer workers also help. {rule} "
+              f"Exit code {os.EX_TEMPFAIL} (command exit code: {code}).", file=sys.stderr, flush=True)
+        return os.EX_TEMPFAIL
+    # A runner may retry a killed worker and pass (Jest 26 does): a success stays a success.
+    print(f"{note} The command still exited 0, but a pipe or `||` can hide the cut: check that the "
+          "output is complete. Failures caused by the kill are not test failures; if in doubt, retry "
+          f"when more memory is free, or run it on its own. {rule}", file=sys.stderr, flush=True)
+    return 0
 
 
 if __name__ == "__main__":
