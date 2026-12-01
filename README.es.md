@@ -17,7 +17,7 @@ heavy-gate lo resuelve sin limitar la cantidad de agentes. Lo que limita es **cu
 |---|---|
 | **`heavy`** | Cola FIFO de toda la máquina para comandos pesados. N lugares (`flock`: el sistema operativo los libera si el proceso muere) y control de memoria libre antes de arrancar. Si cancelás un job, mueren todos sus procesos y no quedan workers huérfanos. |
 | **`heavy-hook`** | Hook `PreToolUse` de Claude Code. Reescribe cualquier comando jest/vitest/tsc/lerna/nx/eslint/stryker/`npm test\|build\|lint` para que pase por `heavy`, así los agentes no pueden olvidarse. Respeta comillas: `grep 'jest' x` no se toca. |
-| **`heavy-guard`** | Guardián de memoria (launchd en macOS, systemd en Linux). Si la memoria libre baja del 10%, mata **el proceso de test o build más grande**, y nunca tu navegador, Docker, editor ni agentes. En el peor caso falla un test, no hay kernel panic. |
+| **`heavy-guard`** | Guardián de memoria (launchd en macOS, systemd en Linux). Si la memoria libre baja del 10%, mata **el proceso de test o build más grande**, y nunca tu navegador, Docker, editor ni agentes. En el peor caso falla un test, no hay kernel panic. Después `heavy` le avisa al agente que fue el guardián el que cortó la corrida. |
 
 Sólo Python 3.8+ con la biblioteca estándar, sin dependencias. macOS y Linux.
 
@@ -132,7 +132,7 @@ tsc()  { heavy npx tsc "$@"; }
 
 Contáselo a tus agentes en `AGENTS.md` / `CLAUDE.md`. Ejemplo:
 
-> Los comandos pesados (jest, tsc, builds) pasan por `heavy`, una cola de toda la máquina. Si uno tarda en arrancar, está esperando un lugar o memoria libre: no lo canceles ni lo reintentes (`heavy status` muestra la cola). Mientras iterás, corré sólo los tests relacionados con `--maxWorkers=2`; la suite completa, una vez antes de terminar.
+> Los comandos pesados (jest, tsc, builds) pasan por `heavy`, una cola de toda la máquina. Si uno tarda en arrancar, está esperando un lugar o memoria libre: no lo canceles ni lo reintentes (`heavy status` muestra la cola). Mientras iterás, corré sólo los tests relacionados con `--maxWorkers=2`; la suite completa, una vez antes de terminar. Una línea `[heavy] heavy-guard killed` (código de salida 75 si el comando falló) significa que el guardián de memoria cortó la corrida: no lo tomes como un fallo del test; reintentá cuando haya memoria libre antes de cambiar código o tests. Si vuelve a fallar sin esa línea, es un fallo real.
 
 ### 8. Logs y métricas
 
@@ -150,6 +150,7 @@ cat ~/.heavy/guard.jsonl
 | Problema | Solución |
 |---|---|
 | Un comando "se cuelga" | Seguramente está en cola: `heavy status`. |
+| Código de salida 75, o una línea `[heavy] heavy-guard killed` | No lo tomes como un fallo del test: faltó memoria y el guardián cortó un proceso de ese job. Antes de cambiar nada, reintentá cuando haya memoria libre, correlo solo, o usá menos workers (`--maxWorkers=2`). Si vuelve a fallar sin esa línea, es un fallo real y hay que tratarlo como tal. Si el comando sale con 0 igual (un pipe, `\|\|`, o el runner reintentó), se mantiene el 0 y sólo aparece el aviso: revisá que la salida esté completa. |
 | Saltear la cola una vez | `HEAVY_BYPASS=1` dentro del comando. Para toda una sesión de Claude, arrancala con `HEAVY_DISABLE=1`. |
 | El guardián no corre en macOS | `launchctl print gui/$(id -u)/dev.heavy-gate.guard` y revisá `~/.heavy/guard.err`. Los scripts no pueden estar en `~/Documents` ni `~/Desktop`: launchd no puede leerlos sin un permiso de privacidad y se queda trabado en `open()`. Por eso el instalador los copia a `~/.local/share`. |
 | macOS pregunta "python quiere acceder a Documentos" | Corriste el guardián desde una carpeta protegida. Reinstalá con `./install.sh`. |
@@ -170,11 +171,12 @@ cat ~/.heavy/guard.jsonl
 - macOS no tiene cgroups, así que no hay un tope duro de memoria por proceso. El guardián es una red de seguridad, no una garantía. Para topes duros, corré los tests en un contenedor (`docker run --memory=4g`) o en una máquina Linux remota.
 - La cola limita la concurrencia, no el tamaño de cada job. Un `jest` mal configurado (7 workers × 2 GB) puede ser enorme él solo: hacé el paso 6.
 - El hook cubre sólo la herramienta Bash de Claude Code. Para otras herramientas, usá el prefijo manual o las funciones de shell.
+- Los cortes del guardián sólo se avisan en comandos que corren por `heavy` (no con `HEAVY_BYPASS` ni `HEAVY_DISABLE`) y en procesos que siguen en el process group del job: uno que llama a `setsid` (o arranca desacoplado) sale del grupo, y si lo cortan no se avisa. El hook es `PreToolUse` y sólo puede avisarle al agente de antemano; cubrir el resto con un hook `PostToolUse` queda como siguiente paso.
 
 ## Tests
 
 ```sh
-python3 -m unittest discover tests   # clasificador del hook
+python3 -m unittest discover tests   # clasificador del hook, aviso de cortes del guardián
 sh tests/test_queue.sh               # cola: orden, códigos de salida, anidado, limpieza de huérfanos
 ```
 

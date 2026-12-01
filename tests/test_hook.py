@@ -74,6 +74,15 @@ class HookTest(unittest.TestCase):
     def test_other_tools_ignored(self):
         self.assertEqual(run_hook("npx jest", tool="Read"), "")
 
+    def test_context_explains_guard_kills(self):
+        context = json.loads(run_hook("npx jest"))["hookSpecificOutput"]["additionalContext"]
+        queued, killed = context.split("Cut by the memory guard")
+        self.assertIn("do not cancel or retry", queued)
+        self.assertIn("heavy-guard killed", killed)
+        self.assertIn("75", killed)
+        self.assertIn("retry it when more memory is free", killed)
+        self.assertIn("real failure", killed)
+
     def test_wrapped_command_round_trips(self):
         cmd = "cd 'dir with spaces' && npx jest 'it \"quotes\"'"
         new = json.loads(run_hook(cmd))["hookSpecificOutput"]["updatedInput"]["command"]

@@ -4,7 +4,8 @@
 Every `guard_poll_s` seconds it reads the % of available memory. Below
 `kill_below` it kills the heavy dev process (jest worker, tsc, vitest, eslint,
 stryker, nx executor) with the largest resident memory: SIGTERM, then SIGKILL
-after 5 s. It sends a desktop notification and logs to ~/.heavy/guard.jsonl.
+after 5 s. It sends a desktop notification and logs to ~/.heavy/guard.jsonl,
+which `heavy` reads to tell the job that it was cut.
 Once a minute it records a memory sample in ~/.heavy/mem.jsonl.
 
 It never touches non-dev processes (browsers, Docker, apps, editors, agents).
@@ -133,7 +134,11 @@ def main():
             cands = candidates()
             if cands:
                 rss, pid, args = cands[0]
-                info = {"event": "kill", "level": level, "pid": pid, "rss_mb": round(rss / 2**20),
+                try:
+                    pgid = os.getpgid(pid)
+                except OSError:
+                    pgid = None
+                info = {"event": "kill", "level": level, "pid": pid, "pgid": pgid, "rss_mb": round(rss / 2**20),
                         "args": args[:300], "swap_mb": swap_used_mb(), "dry_run": bool(c["guard_dry_run"])}
                 write("guard.jsonl", info)
                 if not c["guard_dry_run"]:

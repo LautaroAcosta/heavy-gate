@@ -135,8 +135,14 @@ def main():
             "hookEventName": "PreToolUse",
             "updatedInput": new_input,
             "additionalContext": "This heavy command runs through the machine-wide `heavy` queue. "
-                                 "If it takes a while to start, it is waiting for a free slot or "
-                                 "free memory; do not cancel or retry it. `heavy status` shows the queue.",
+                                 "Waiting in the queue: if it takes a while to start, it is waiting for "
+                                 "a free slot or free memory; do not cancel or retry it (`heavy status` "
+                                 "shows the queue). "
+                                 "Cut by the memory guard: if the output has a `[heavy] heavy-guard "
+                                 "killed` line, that run was cut short. With exit code 75, do not treat "
+                                 "it as a test failure: retry it when more memory is free. With exit "
+                                 "code 0, check that the output is complete. If it fails again with no "
+                                 "such line, that is a real failure: treat it as one.",
         }
     }))
     return 0

@@ -17,7 +17,7 @@ heavy-gate fixes this without limiting the number of agents. It limits **how man
 |---|---|
 | **`heavy`** | Machine-wide FIFO queue for heavy commands. N slots (`flock`, released by the OS if a process dies), plus a free-memory check before starting. Cancelling a job kills its whole process group, so no orphaned workers are left. |
 | **`heavy-hook`** | Claude Code `PreToolUse` hook. It rewrites any jest/vitest/tsc/lerna/nx/eslint/stryker/`npm test\|build\|lint` command to run through `heavy`, so agents can't forget. Quote-aware: `grep 'jest' x` is left alone. |
-| **`heavy-guard`** | Memory watchdog (launchd on macOS, systemd on Linux). If free memory drops below 10%, it kills the **largest test/build process**, and never your browser, Docker, editor or agents. Worst case: one test run fails. Not a kernel panic. |
+| **`heavy-guard`** | Memory watchdog (launchd on macOS, systemd on Linux). If free memory drops below 10%, it kills the **largest test/build process**, and never your browser, Docker, editor or agents. Worst case: one test run fails. Not a kernel panic. `heavy` then tells the agent that it was the guard that cut the run. |
 
 ```
  agent 1 ─┐                         ┌─ slot 0: jest (agent 3)
@@ -140,7 +140,7 @@ tsc()  { heavy npx tsc "$@"; }
 
 Tell your agents about it in your `AGENTS.md` / `CLAUDE.md`. Example:
 
-> Heavy commands (jest, tsc, builds) go through `heavy`, a machine-wide queue. If one takes a while to start, it is waiting for a slot or free memory: don't cancel or retry it (`heavy status` shows the queue). While iterating, run only related tests with `--maxWorkers=2`; run the full suite once before finishing.
+> Heavy commands (jest, tsc, builds) go through `heavy`, a machine-wide queue. If one takes a while to start, it is waiting for a slot or free memory: don't cancel or retry it (`heavy status` shows the queue). While iterating, run only related tests with `--maxWorkers=2`; run the full suite once before finishing. A `[heavy] heavy-guard killed` line (exit code 75 when the command failed) means the memory guard cut the run: don't treat it as a test failure; retry when memory is free before changing code or tests. If it fails again with no such line, it is a real failure.
 
 ### 8. Logs and metrics
 
@@ -158,6 +158,7 @@ cat ~/.heavy/guard.jsonl
 | Problem | Fix |
 |---|---|
 | A command "hangs" | Probably queued: run `heavy status`. |
+| Exit code 75, or a `[heavy] heavy-guard killed` line | Don't treat it as a test failure: memory ran low and the guard killed a process of that job. Before changing anything, retry when more memory is free, run it on its own, or use fewer workers (`--maxWorkers=2`). If it fails again with no such line, it is a real failure: treat it as one. If the command exits 0 anyway (a pipe, `\|\|`, or the runner retried), the 0 is kept and only the notice appears: check that the output is complete. |
 | Bypass the queue once | Put `HEAVY_BYPASS=1` in the command. For a whole Claude session, start it with `HEAVY_DISABLE=1`. |
 | Guard not running on macOS | `launchctl print gui/$(id -u)/dev.heavy-gate.guard`, and check `~/.heavy/guard.err`. Scripts must not live in `~/Documents` or `~/Desktop`: launchd can't read those without a privacy grant and hangs on `open()`. That is why the installer copies them to `~/.local/share`. |
 | macOS asks for "python wants to access Documents" | You ran the guard from a protected folder. Reinstall with `./install.sh`. |
@@ -180,6 +181,7 @@ cat ~/.heavy/guard.jsonl
 - **Memory check.** On macOS it uses `sysctl kern.memorystatus_level`, the % of memory the kernel considers available. On Linux, `MemAvailable / MemTotal`.
 - **Process groups.** The job runs with `start_new_session`. Signals to `heavy` are forwarded to the whole group, and the group is reaped when the job ends.
 - **Nested calls.** Inside a job, `HEAVY_HELD=1` is set and any nested `heavy` runs directly, so there are no deadlocks.
+- **Guard kills.** `heavy-guard` records the process group of what it kills in `~/.heavy/guard.jsonl`. When a job ends, `heavy` reads the new entries (the whole file if it shrank) and, if one hit that job, says so on stderr and turns a failed exit code into 75 (`EX_TEMPFAIL`). An exit code of 0 stays 0.
 - **The hook** splits the command with `shlex` (quote-aware) and checks the first word of each simple command, unwrapping `npx`, `npm exec`, `env`, `VAR=x` and so on. It returns `updatedInput` with `heavy /bin/zsh -c '<original>'` and preserves the other tool-input fields.
 
 ## Limitations
@@ -187,11 +189,12 @@ cat ~/.heavy/guard.jsonl
 - macOS has no cgroups, so there is no hard per-process memory cap. The guard is a safety net, not a guarantee. For hard caps, run tests in a container (`docker run --memory=4g`) or on a remote Linux box.
 - The queue limits concurrency, not job size. One badly configured `jest` (7 workers × 2 GB) can still be huge on its own: do step 6.
 - The hook only covers Claude Code's Bash tool. Other tools need the manual prefix or shell functions.
+- Guard kills are only reported for commands that run through `heavy` (not with `HEAVY_BYPASS` or `HEAVY_DISABLE`) and for processes still in the job's process group: one that calls `setsid` (or is started detached) leaves it, so killing it is not reported. The hook is `PreToolUse`, so it can only warn the agent in advance; covering the rest with a `PostToolUse` hook is a next step.
 
 ## Tests
 
 ```sh
-python3 -m unittest discover tests   # hook classifier
+python3 -m unittest discover tests   # hook classifier, guard kill reporting
 sh tests/test_queue.sh               # queue: ordering, exit codes, nesting, orphan cleanup
 ```
 
