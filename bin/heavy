@@ -10,7 +10,9 @@ How it works:
     the lock when the process dies, so a slot can never stay stuck, even if an
     agent crashes or gets killed.
   - Besides a free slot, a job needs enough free memory
-    (kern.memorystatus_level >= min_free on macOS, MemAvailable on Linux).
+    (kern.memorystatus_level >= min_free on macOS, MemAvailable on Linux; if
+    its cgroup or an ancestor has a cgroup v2 memory limit with a lower free
+    share, as inside a container, that share is used).
     If nothing is running, the job starts anyway so the queue never deadlocks.
   - First come, first served: every caller registers on arrival and only the
     oldest live waiter may take a slot, so nobody starves.
@@ -54,24 +56,79 @@ def cfg():
     return c
 
 
-def mem_level():
-    """Percentage of memory available (0-100)."""
+def read_ints(path):
+    """`key value` lines (memory.stat) or `Key: value kB` lines (/proc/meminfo) as {key: int}."""
+    out = {}
+    with open(path) as f:
+        for line in f:
+            parts = line.replace(":", " ").split()
+            if len(parts) >= 2 and parts[1].isdigit():
+                out[parts[0]] = int(parts[1])
+    return out
+
+
+def cgroup_memory(host_total, fs="/sys/fs/cgroup", self_cgroup="/proc/self/cgroup"):
+    """(% available, limit in bytes) of the cgroup v2 level with the lowest free share among this
+    process's cgroup and its ancestors that have a memory.max, or None if none does.
+    Each level uses its own usage, so a parent filled by other processes counts too.
+    Limits >= host_total (bytes) are ignored: /proc/meminfo already covers them."""
+    with open(self_cgroup, "rb") as f:  # bytes: a cgroup name may hold any byte but / and \n
+        path = next((os.fsdecode(line[3:]) for line in f.read().split(b"\n") if line.startswith(b"0::")), None)
+    if path is None:
+        return None  # cgroup v1, or no cgroups
+    if ".." in path.split("/"):
+        return None  # outside our cgroup namespace (`/../x`): no limit we can see applies to us
+    fs = os.path.normpath(fs)
+    d = os.path.normpath(os.path.join(fs, path.lstrip("/")))
+    best = None
+    while True:
+        try:
+            with open(os.path.join(d, "memory.max")) as f:
+                limit = int(f.read())  # "max" (no limit) raises ValueError
+            with open(os.path.join(d, "memory.current")) as f:
+                used = int(f.read())
+            if limit < host_total:
+                try:  # inactive page cache is reclaimed first: Kubernetes' working-set estimate
+                    used -= read_ints(os.path.join(d, "memory.stat")).get("inactive_file", 0)
+                except OSError:
+                    pass
+                level = int(100 * min(max(limit - used, 0), limit) / limit) if limit > 0 else 0
+                if best is None or level < best[0]:
+                    best = (level, limit)
+        except (OSError, ValueError):
+            pass
+        if d == fs:
+            return best
+        d = os.path.dirname(d)
+
+
+def mem_info():
+    """(% of memory available 0-100, what limit it comes from or None for the whole machine)."""
     if sys.platform == "darwin":
         try:
             out = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.memorystatus_level"],
                                  capture_output=True, text=True, timeout=5).stdout
-            return int(out.strip())
+            return int(out.strip()), None
         except Exception:
-            return 100
+            return 100, None
     try:
-        info = {}
-        with open("/proc/meminfo") as f:
-            for line in f:
-                k, v = line.split(":", 1)
-                info[k] = int(v.split()[0])
-        return int(100 * info["MemAvailable"] / info["MemTotal"])
+        info = read_ints("/proc/meminfo")
+        level, host_total = int(100 * info["MemAvailable"] / info["MemTotal"]), info["MemTotal"] * 1024
+    except Exception:  # e.g. hidden by systemd's ProcSubset=pid: the cgroup may still be readable
+        level, host_total = 100, float("inf")
+    try:  # in a container /proc/meminfo shows the host: the cgroup limit is what runs out first
+        cg = cgroup_memory(host_total)
     except Exception:
-        return 100
+        cg = None
+    if cg and cg[0] < level:
+        size = f"{cg[1] / 2**30:.1f} GB" if cg[1] >= 2**30 else f"{cg[1] // 2**20} MB"
+        return cg[0], f"cgroup limit {size}"
+    return level, None
+
+
+def mem_level():
+    """Percentage of memory available (0-100)."""
+    return mem_info()[0]
 
 
 def log(event, **kw):
@@ -159,7 +216,9 @@ def live_waiters():
 
 def status():
     c = cfg()
-    print(f"free memory: {mem_level()}%  (min to start: {c['min_free']}%)")
+    level, source = mem_info()
+    of = f" of {source}" if source else ""
+    print(f"free memory: {level}%{of}  (min to start: {c['min_free']}%)")
     print(f"slots: {c['slots']}")
     for i in range(max(c["slots"], len(os.listdir(SLOTS_DIR)))):
         p = os.path.join(SLOTS_DIR, f"slot{i}")
