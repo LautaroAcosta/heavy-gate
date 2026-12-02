@@ -184,5 +184,31 @@ class GuardKillTest(unittest.TestCase):
         self.assertEqual(rc, os.EX_TEMPFAIL, err)
 
 
+def killable(args):
+    return bool(GUARD.KILLABLE.search(args)) and not GUARD.NEVER.search(args)
+
+
+class KillableTest(unittest.TestCase):
+    def test_go_processes_are_killable(self):
+        for args in [
+            "/opt/homebrew/Cellar/go/1.25.0/libexec/pkg/tool/darwin_arm64/compile -o /tmp/x.a -p main a.go",
+            "/usr/local/go/pkg/tool/linux_amd64/link -o /tmp/go-build1/b001/exe/app",
+            "/usr/local/go/pkg/tool/linux_amd64/vet /tmp/go-build2/b001/vet.cfg",
+            "/var/folders/ab/T/go-build3141/b001/api.test -test.paniconexit0 -test.timeout=10m0s",
+            "/tmp/go-build27/b042/store.test -test.run TestX",
+            "golangci-lint run ./...",
+        ]:
+            self.assertTrue(killable(args), args)
+
+    def test_other_go_processes_are_not(self):
+        for args in [
+            "go mod download",
+            "/Users/me/go/bin/gopls",
+            "/tmp/go-build9/b001/exe/server",  # binary started by `go run`
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ]:
+            self.assertFalse(killable(args), args)
+
+
 if __name__ == "__main__":
     unittest.main()

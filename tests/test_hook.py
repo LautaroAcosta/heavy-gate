@@ -25,6 +25,12 @@ HEAVY = [
     "cd a\nnpx jest b",
     "(cd a; npm test) 2>&1 | tail -5",
     "python3 - <<'EOF'\nprint(1)\nEOF\nnpx jest src",
+    "go test ./...",
+    "cd svc && go build -o bin/app ./cmd/app",
+    "GOFLAGS=-race go test -run TestX ./pkg/...",
+    "go vet ./...",
+    "go -C services/api test ./...",
+    "golangci-lint run ./...",
 ]
 
 LIGHT = [
@@ -45,6 +51,10 @@ LIGHT = [
     "echo '{\"command\":\"npx stryker run\"}' | jq .",
     "git commit -F - <<'EOF'\nfix: make npm test faster\n\nnpx jest no longer flaky\nEOF",
     "cat > notes.md <<EOF\nrun tsc then jest\nEOF",
+    "go run ./cmd/server",
+    "go mod tidy",
+    "go env GOPATH",
+    "go version",
 ]
 
 
