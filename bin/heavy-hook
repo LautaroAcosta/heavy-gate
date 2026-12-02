@@ -2,7 +2,8 @@
 """Claude Code PreToolUse hook (Bash): route heavy commands through `heavy`.
 
 Reads the hook JSON on stdin. If the command runs jest/vitest/tsc/lerna/nx/
-eslint/stryker or an npm/yarn/pnpm test/build/lint script, it returns
+eslint/stryker, an npm/yarn/pnpm test/build/lint script, go build/test/vet/
+install or golangci-lint run, it returns
 `updatedInput` with the command wrapped as `heavy /bin/sh -c '<original>'`.
 Otherwise it prints nothing and the command runs unchanged.
 It never blocks: on any error the command goes through untouched.
@@ -94,6 +95,14 @@ def is_heavy_segment(segment):
         return bool(rest) and rest[0] not in ("graph", "show", "report", "list", "reset", "daemon", "--version", "--help")
     if prog == "nest":
         return bool(rest) and rest[0] in ("build", "start")
+    if prog == "go":
+        # `go run` is left out on purpose: it often starts a long-lived server
+        # that would hold a slot for as long as it runs.
+        if rest[:1] == ["-C"]:  # `go -C dir test ...`: -C must come first
+            rest = rest[2:]
+        return bool(rest) and rest[0] in ("build", "test", "vet", "install")
+    if prog == "golangci-lint":
+        return bool(rest) and rest[0] == "run"
     if prog in ("npm", "pnpm", "yarn", "bun"):
         if not rest:
             return False

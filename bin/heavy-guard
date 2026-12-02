@@ -3,7 +3,8 @@
 
 Every `guard_poll_s` seconds it reads the % of available memory. Below
 `kill_below` it kills the heavy dev process (jest worker, tsc, vitest, eslint,
-stryker, nx executor) with the largest resident memory: SIGTERM, then SIGKILL
+stryker, nx executor, Go compile/link/vet, Go test binary, golangci-lint) with
+the largest resident memory: SIGTERM, then SIGKILL
 after 5 s. It sends a desktop notification and logs to ~/.heavy/guard.jsonl,
 which `heavy` reads to tell the job that it was cut.
 Once a minute it records a memory sample in ~/.heavy/mem.jsonl.
@@ -33,6 +34,9 @@ KILLABLE = re.compile(
     r"|/node_modules/(jest|jest-cli|vitest|typescript|eslint)/"
     r"|/node_modules/nx/dist/bin/run-executor\.js"
     r"|\b(jest|vitest|tsc)\s"
+    r"|/pkg/tool/[^/]+/(compile|link|vet)\b"   # Go toolchain workers
+    r"|/go-build\d+/.*\.test\b"                 # Go test binaries
+    r"|\bgolangci-lint\s+run\b"
 )
 NEVER = re.compile(r"\.app/Contents|Docker|/claude\b|codex|mcp-server|WindowServer|heavy-guard")
 

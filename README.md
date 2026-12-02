@@ -16,7 +16,7 @@ heavy-gate fixes this without limiting the number of agents. It limits **how man
 | Piece | What it does |
 |---|---|
 | **`heavy`** | Machine-wide FIFO queue for heavy commands. N slots (`flock`, released by the OS if a process dies), plus a free-memory check before starting. Cancelling a job kills its whole process group, so no orphaned workers are left. |
-| **`heavy-hook`** | Claude Code `PreToolUse` hook. It rewrites any jest/vitest/tsc/lerna/nx/eslint/stryker/`npm test\|build\|lint` command to run through `heavy`, so agents can't forget. Quote-aware: `grep 'jest' x` is left alone. |
+| **`heavy-hook`** | Claude Code `PreToolUse` hook. It rewrites any jest/vitest/tsc/lerna/nx/eslint/stryker/`npm test\|build\|lint` command, and `go build\|test\|vet\|install` and `golangci-lint run`, to run through `heavy`, so agents can't forget. Quote-aware: `grep 'jest' x` is left alone. `go run` is left out: it usually starts a long-lived server that would hold a slot. |
 | **`heavy-guard`** | Memory watchdog (launchd on macOS, systemd on Linux). If free memory drops below 10%, it kills the **largest test/build process**, and never your browser, Docker, editor or agents. Worst case: one test run fails. Not a kernel panic. `heavy` then tells the agent that it was the guard that cut the run. |
 
 ```

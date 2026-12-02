@@ -16,7 +16,7 @@ heavy-gate lo resuelve sin limitar la cantidad de agentes. Lo que limita es **cu
 | Pieza | Qué hace |
 |---|---|
 | **`heavy`** | Cola FIFO de toda la máquina para comandos pesados. N lugares (`flock`: el sistema operativo los libera si el proceso muere) y control de memoria libre antes de arrancar. Si cancelás un job, mueren todos sus procesos y no quedan workers huérfanos. |
-| **`heavy-hook`** | Hook `PreToolUse` de Claude Code. Reescribe cualquier comando jest/vitest/tsc/lerna/nx/eslint/stryker/`npm test\|build\|lint` para que pase por `heavy`, así los agentes no pueden olvidarse. Respeta comillas: `grep 'jest' x` no se toca. |
+| **`heavy-hook`** | Hook `PreToolUse` de Claude Code. Reescribe cualquier comando jest/vitest/tsc/lerna/nx/eslint/stryker/`npm test\|build\|lint`, y `go build\|test\|vet\|install` y `golangci-lint run`, para que pase por `heavy`, así los agentes no pueden olvidarse. Respeta comillas: `grep 'jest' x` no se toca. `go run` queda afuera: suele levantar un servidor que ocuparía un lugar todo el tiempo que esté prendido. |
 | **`heavy-guard`** | Guardián de memoria (launchd en macOS, systemd en Linux). Si la memoria libre baja del 10%, mata **el proceso de test o build más grande**, y nunca tu navegador, Docker, editor ni agentes. En el peor caso falla un test, no hay kernel panic. Después `heavy` le avisa al agente que fue el guardián el que cortó la corrida. |
 
 Sólo Python 3.8+ con la biblioteca estándar, sin dependencias. macOS y Linux.
