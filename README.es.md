@@ -80,7 +80,7 @@ Editá `~/.heavy/config.json`. Se relee en cada chequeo, sin reiniciar nada.
 | Clave | Default | Significado |
 |---|---|---|
 | `slots` | 3 | Comandos pesados permitidos a la vez. |
-| `min_free` | 25 | Un job nuevo espera hasta que haya al menos este % de memoria disponible. Si no hay nada corriendo, arranca igual. |
+| `min_free` | 25 | Un job nuevo espera hasta que haya al menos este % de memoria disponible. Si no hay nada corriendo, arranca igual. En Linux también cuenta un límite de memoria de cgroup v2 (el de un contenedor, o el `MemoryMax` de un slice de systemd). |
 | `poll_s` | 1 | Cada cuánto vuelve a mirar un job en cola. |
 | `kill_below` | 10 | Por debajo de este % libre, el guardián mata el proceso de test o build más grande. |
 | `warn_below` | 18 | Por debajo de este %, el guardián registra una advertencia. |
@@ -169,6 +169,7 @@ cat ~/.heavy/guard.jsonl
 ## Limitaciones
 
 - macOS no tiene cgroups, así que no hay un tope duro de memoria por proceso. El guardián es una red de seguridad, no una garantía. Para topes duros, corré los tests en un contenedor (`docker run --memory=4g`) o en una máquina Linux remota.
+- `heavy-guard` sólo reacciona a la memoria del host (`/proc/meminfo`); todavía no lee límites de cgroup. Dentro de un contenedor la cola espera según el límite del contenedor, pero la presión sobre ese límite por sí sola no hace que el guardián avise ni corte, así que el OOM killer del contenedor puede actuar primero. Con cgroup v1, `heavy` también usa sólo la memoria del host.
 - La cola limita la concurrencia, no el tamaño de cada job. Un `jest` mal configurado (7 workers × 2 GB) puede ser enorme él solo: hacé el paso 6.
 - El hook cubre sólo la herramienta Bash de Claude Code. Para otras herramientas, usá el prefijo manual o las funciones de shell.
 - Los cortes del guardián sólo se avisan en comandos que corren por `heavy` (no con `HEAVY_BYPASS` ni `HEAVY_DISABLE`) y en procesos que siguen en el process group del job: uno que llama a `setsid` (o arranca desacoplado) sale del grupo, y si lo cortan no se avisa. El hook es `PreToolUse` y sólo puede avisarle al agente de antemano; cubrir el resto con un hook `PostToolUse` queda como siguiente paso.
@@ -176,7 +177,7 @@ cat ~/.heavy/guard.jsonl
 ## Tests
 
 ```sh
-python3 -m unittest discover tests   # clasificador del hook, aviso de cortes del guardián
+python3 -m unittest discover tests   # clasificador del hook, aviso de cortes del guardián, memoria en cgroups
 sh tests/test_queue.sh               # cola: orden, códigos de salida, anidado, limpieza de huérfanos
 ```
 

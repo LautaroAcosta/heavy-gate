@@ -88,7 +88,7 @@ Edit `~/.heavy/config.json`. It is re-read on every check, so no restart is need
 | Key | Default | Meaning |
 |---|---|---|
 | `slots` | 3 | Heavy commands allowed at the same time. |
-| `min_free` | 25 | A new job waits until at least this % of memory is available. If nothing is running, it starts anyway. |
+| `min_free` | 25 | A new job waits until at least this % of memory is available. If nothing is running, it starts anyway. On Linux, a cgroup v2 memory limit counts too (a container's, or a systemd slice's `MemoryMax`). |
 | `poll_s` | 1 | How often a queued job re-checks. |
 | `kill_below` | 10 | The guard kills the largest test/build process below this % free. |
 | `warn_below` | 18 | The guard logs a warning below this %. |
@@ -178,7 +178,7 @@ cat ~/.heavy/guard.jsonl
 
 - **Slots are `flock`ed files** in `~/.heavy/slots`. The kernel releases the lock when the holder exits, even with `kill -9`, so slots never leak.
 - **FIFO.** Every caller writes `~/.heavy/waiting/<pid>` on arrival. Only the oldest *live* waiter may take a slot, and dead waiters are cleaned up automatically.
-- **Memory check.** On macOS it uses `sysctl kern.memorystatus_level`, the % of memory the kernel considers available. On Linux, `MemAvailable / MemTotal`.
+- **Memory check.** On macOS it uses `sysctl kern.memorystatus_level`, the % of memory the kernel considers available. On Linux, `MemAvailable / MemTotal`. If its cgroup or an ancestor has a cgroup v2 memory limit (`memory.max`) with a lower free share, that one is used: inside a container (`docker run --memory`, a Kubernetes pod) `/proc/meminfo` shows the host, and the container's limit runs out first. Free is `memory.max − (memory.current − inactive_file)`, the working-set estimate Kubernetes uses. `heavy status` says when a cgroup limit is in use.
 - **Process groups.** The job runs with `start_new_session`. Signals to `heavy` are forwarded to the whole group, and the group is reaped when the job ends.
 - **Nested calls.** Inside a job, `HEAVY_HELD=1` is set and any nested `heavy` runs directly, so there are no deadlocks.
 - **Guard kills.** `heavy-guard` records the process group of what it kills in `~/.heavy/guard.jsonl`. When a job ends, `heavy` reads the new entries (the whole file if it shrank) and, if one hit that job, says so on stderr and turns a failed exit code into 75 (`EX_TEMPFAIL`). An exit code of 0 stays 0.
@@ -187,6 +187,7 @@ cat ~/.heavy/guard.jsonl
 ## Limitations
 
 - macOS has no cgroups, so there is no hard per-process memory cap. The guard is a safety net, not a guarantee. For hard caps, run tests in a container (`docker run --memory=4g`) or on a remote Linux box.
+- `heavy-guard` only reacts to host memory (`/proc/meminfo`); it does not read cgroup limits yet. Inside a container the queue waits on the container's limit, but pressure on that limit alone does not make the guard warn or kill, so the container's OOM killer may act first. With cgroup v1, `heavy` also uses only host memory.
 - The queue limits concurrency, not job size. One badly configured `jest` (7 workers × 2 GB) can still be huge on its own: do step 6.
 - The hook only covers Claude Code's Bash tool. Other tools need the manual prefix or shell functions.
 - Guard kills are only reported for commands that run through `heavy` (not with `HEAVY_BYPASS` or `HEAVY_DISABLE`) and for processes still in the job's process group: one that calls `setsid` (or is started detached) leaves it, so killing it is not reported. The hook is `PreToolUse`, so it can only warn the agent in advance; covering the rest with a `PostToolUse` hook is a next step.
@@ -194,7 +195,7 @@ cat ~/.heavy/guard.jsonl
 ## Tests
 
 ```sh
-python3 -m unittest discover tests   # hook classifier, guard kill reporting
+python3 -m unittest discover tests   # hook classifier, guard kill reporting, cgroup memory
 sh tests/test_queue.sh               # queue: ordering, exit codes, nesting, orphan cleanup
 ```
 
