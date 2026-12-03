@@ -1,0 +1,29 @@
+[project]
+name = "heavy-gate"
+version = "0.0.0"
+description = "Machine-wide queue and memory guard for heavy dev commands"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = []
+
+[dependency-groups]
+dev = ["poethepoet>=0.37", "pre-commit>=4.3"]
+
+[tool.uv]
+# install.sh copies the scripts; there is no package to build.
+package = false
+
+[tool.ruff]
+line-length = 130
+# The scripts in bin/ have no .py extension.
+extend-include = ["bin/*"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.poe.tasks]
+lint = "pre-commit run --all-files"
+test-unit = "python -m unittest discover tests"
+test-queue = "sh tests/test_queue.sh"
+test = ["test-unit", "test-queue"]

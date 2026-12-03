@@ -198,6 +198,17 @@ python3 -m unittest discover tests   # hook classifier, guard kill reporting
 sh tests/test_queue.sh               # queue: ordering, exit codes, nesting, orphan cleanup
 ```
 
+## Development
+
+The scripts need no packages. The checks use [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv sync
+uv run pre-commit install   # run the checks on every commit
+uv run poe lint
+uv run poe test
+```
+
 ## License
 
 MIT

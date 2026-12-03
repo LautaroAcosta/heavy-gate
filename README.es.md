@@ -180,6 +180,17 @@ python3 -m unittest discover tests   # clasificador del hook, aviso de cortes de
 sh tests/test_queue.sh               # cola: orden, códigos de salida, anidado, limpieza de huérfanos
 ```
 
+## Desarrollo
+
+Los scripts no necesitan paquetes. Los chequeos usan [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv sync
+uv run pre-commit install   # corre los chequeos en cada commit
+uv run poe lint
+uv run poe test
+```
+
 ## Licencia
 
 MIT
