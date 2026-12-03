@@ -30,10 +30,10 @@ $1" ;;
   shift
 done
 
-# 1. Python 3.8+ (stdlib only, no pip packages)
+# 1. Python 3.11+ (stdlib only, no pip packages)
 PY="$(command -v python3 || true)"
-if [ -z "$PY" ] || ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
-  echo "error: python3 >= 3.8 is required (macOS: brew install python, or xcode-select --install)" >&2
+if [ -z "$PY" ] || ! "$PY" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+  echo "error: python3 >= 3.11 is required (macOS: brew install python)" >&2
   exit 1
 fi
 # keep the stable path (e.g. /opt/homebrew/bin/python3), not the versioned one, so upgrades do not break it

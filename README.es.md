@@ -19,7 +19,7 @@ heavy-gate lo resuelve sin limitar la cantidad de agentes. Lo que limita es **cu
 | **`heavy-hook`** | Hook `PreToolUse` de Claude Code. Reescribe cualquier comando jest/vitest/tsc/lerna/nx/eslint/stryker/`npm test\|build\|lint` para que pase por `heavy`, así los agentes no pueden olvidarse. Respeta comillas: `grep 'jest' x` no se toca. |
 | **`heavy-guard`** | Guardián de memoria (launchd en macOS, systemd en Linux). Si la memoria libre baja del 10%, mata **el proceso de test o build más grande**, y nunca tu navegador, Docker, editor ni agentes. En el peor caso falla un test, no hay kernel panic. Después `heavy` le avisa al agente que fue el guardián el que cortó la corrida. |
 
-Sólo Python 3.8+ con la biblioteca estándar, sin dependencias. macOS y Linux.
+Sólo Python 3.11+ con la biblioteca estándar, sin dependencias. macOS y Linux.
 
 ---
 
@@ -28,7 +28,7 @@ Sólo Python 3.8+ con la biblioteca estándar, sin dependencias. macOS y Linux.
 ### 1. Requisitos
 
 - macOS o Linux.
-- `python3` 3.8 o más nuevo. En macOS: `brew install python`, o el de `xcode-select --install`.
+- `python3` 3.11 o más nuevo. En macOS: `brew install python` (el de `xcode-select --install` es demasiado viejo).
 - Opcional: [Claude Code](https://claude.com/claude-code), para el hook automático.
 
 ### 2. Clonar
