@@ -27,7 +27,7 @@ heavy-gate fixes this without limiting the number of agents. It limits **how man
                                        starts only if free mem ≥ 25%  test process < 10%
 ```
 
-Pure Python 3.8+ standard library. No dependencies. macOS and Linux.
+Pure Python 3.11+ standard library. No dependencies. macOS and Linux.
 
 ---
 
@@ -36,7 +36,7 @@ Pure Python 3.8+ standard library. No dependencies. macOS and Linux.
 ### 1. Requirements
 
 - macOS or Linux.
-- `python3` 3.8 or newer. On macOS: `brew install python`, or the one from `xcode-select --install`.
+- `python3` 3.11 or newer. On macOS: `brew install python` (the one from `xcode-select --install` is too old).
 - Optional: [Claude Code](https://claude.com/claude-code), for the automatic hook.
 
 ### 2. Clone
@@ -196,6 +196,17 @@ cat ~/.heavy/guard.jsonl
 ```sh
 python3 -m unittest discover tests   # hook classifier, guard kill reporting
 sh tests/test_queue.sh               # queue: ordering, exit codes, nesting, orphan cleanup
+```
+
+## Development
+
+The scripts need no packages. The checks use [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv sync
+uv run pre-commit install   # run the checks on every commit
+uv run poe lint
+uv run poe test
 ```
 
 ## License
